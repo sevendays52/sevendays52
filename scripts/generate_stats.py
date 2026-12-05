@@ -78,25 +78,29 @@ AGENDA_RULES = [
     (
         "AI Engineering",
         "LLM · OCR · Labeling · Pipelines",
-        ("ai", "ocr", "llm", "labeling", "codex", "model", "ml", "agent", "gpt", "diffusion", "vision"),
+        ("ai", "ocr", "llm", "ml", "gpt", "i2v", "t2i", "t2v"),
+        ("labeling", "codex", "model", "agent", "diffusion", "vision", "에이전트", "인공지능", "라벨링"),
         {"Python", "Jupyter Notebook"},
     ),
     (
         "Data",
         "Analytics · SQL · Trends",
-        ("data", "analysis", "trend", "labeling", "sql", "db", "stats", "metric", "analytics", "crawl", "scrape"),
-        {"PLpgSQL", "Wolfram Language", "Python"},
+        ("sql", "db", "etl"),
+        ("data", "analysis", "trend", "labeling", "stats", "metric", "analytics", "crawl", "scrape", "collector", "수집", "데이터", "분석", "추이", "라벨링"),
+        {"PLpgSQL", "Python"},
     ),
     (
         "Unity 3D",
         "C# · Shaders · 3D Rigging",
-        ("unity", "rig", "avatar", "mesh", "3d", "fps", "game", "horror", "shader", "vr", "ar"),
+        ("fps", "vr", "ar", "ugs", "rig"),
+        ("unity", "avatar", "mesh", "3d", "game", "horror", "shader", "게임", "유니티", "팬게임"),
         {"C#", "ShaderLab", "HLSL", "Lua"},
     ),
     (
         "Virtual Streaming",
         "VTuber IP · Live Platforms",
-        ("virtual", "soop", "chzzk", "stream", "vtuber", "avatar", "fan", "live", "broadcast"),
+        ("fan", "live"),
+        ("virtual", "soop", "chzzk", "stream", "vtuber", "avatar", "broadcast", "치지직", "버추얼", "버튜버", "스트리밍", "스트리머", "팬게임"),
         set(),
     ),
 ]
@@ -110,6 +114,13 @@ query($login: String!, $todayStart: DateTime!, $todayEnd: DateTime!) {
         description
         isPrivate
         pushedAt
+        repositoryTopics(first: 10) {
+          nodes {
+            topic {
+              name
+            }
+          }
+        }
         languages(first: 20, orderBy: {field: SIZE, direction: DESC}) {
           edges {
             size
@@ -128,6 +139,13 @@ query($login: String!, $todayStart: DateTime!, $todayEnd: DateTime!) {
         isPrivate
         isArchived
         pushedAt
+        repositoryTopics(first: 10) {
+          nodes {
+            topic {
+              name
+            }
+          }
+        }
         languages(first: 20, orderBy: {field: SIZE, direction: DESC}) {
           edges {
             size
@@ -170,6 +188,13 @@ query($todayStart: DateTime!, $todayEnd: DateTime!) {
         description
         isPrivate
         pushedAt
+        repositoryTopics(first: 10) {
+          nodes {
+            topic {
+              name
+            }
+          }
+        }
         languages(first: 20, orderBy: {field: SIZE, direction: DESC}) {
           edges {
             size
@@ -188,6 +213,13 @@ query($todayStart: DateTime!, $todayEnd: DateTime!) {
         isPrivate
         isArchived
         pushedAt
+        repositoryTopics(first: 10) {
+          nodes {
+            topic {
+              name
+            }
+          }
+        }
         languages(first: 20, orderBy: {field: SIZE, direction: DESC}) {
           edges {
             size
@@ -286,14 +318,21 @@ def fetch_today_push_events(username: str, token: str, tz: dt.timezone, today_st
     return pushes_today, commits_today
 
 
+def match_boundary_keyword(text: str, kw: str) -> bool:
+    return re.search(rf"(?<![a-z]){re.escape(kw)}(?![a-z])", text) is not None
+
+
 def classify_agendas(repo_records: list[tuple[str, set[str]]]) -> list[tuple[str, str, int]]:
-    """Count repositories matching each domain agenda using generic keywords and languages."""
-    counts = {label: 0 for label, _, _, _ in AGENDA_RULES}
+    """Count repositories matching each domain agenda using boundary/substring keywords and major languages."""
+    counts = {label: 0 for label, _, _, _, _ in AGENDA_RULES}
     for text, langs in repo_records:
-        for label, _, keywords, lang_triggers in AGENDA_RULES:
-            if any(kw in text for kw in keywords) or bool(langs & lang_triggers):
+        for label, _, boundary_kws, substr_kws, lang_triggers in AGENDA_RULES:
+            hit_boundary = any(match_boundary_keyword(text, kw) for kw in boundary_kws)
+            hit_substr = any(kw in text for kw in substr_kws)
+            hit_lang = bool(langs & lang_triggers)
+            if hit_boundary or hit_substr or hit_lang:
                 counts[label] += 1
-    results = [(label, subtitle, counts[label]) for label, subtitle, _, _ in AGENDA_RULES]
+    results = [(label, subtitle, counts[label]) for label, subtitle, _, _, _ in AGENDA_RULES]
     results.sort(key=lambda x: -x[2])
     return results
 
@@ -356,11 +395,15 @@ def fetch_via_graphql(username: str, token: str) -> dict:
         if parse_iso_local_date(pushed_at, tz) == today_str:
             repos_pushed_today += 1
 
+    profile_repo = f"{username}/{username}".lower()
     for repo in repos:
         if repo.get("isPrivate"):
             private_count += 1
+        edges = repo.get("languages", {}).get("edges", [])
+        repo_total_bytes = sum(e["size"] for e in edges) or 1
         repo_langs: set[str] = set()
-        for edge in repo.get("languages", {}).get("edges", []):
+        major_langs: set[str] = set()
+        for edge in edges:
             name = edge["node"]["name"]
             size = edge["size"]
             color = edge["node"].get("color") or DEFAULT_LANG_COLORS.get(name, "#8b949e")
@@ -369,8 +412,16 @@ def fetch_via_graphql(username: str, token: str) -> dict:
             if name not in repo_langs:
                 lang_repo_counts[name] = lang_repo_counts.get(name, 0) + 1
                 repo_langs.add(name)
-        text = f"{repo['nameWithOwner']} {repo.get('description') or ''}".lower()
-        repo_records.append((text, repo_langs))
+            if size / repo_total_bytes >= 0.05:
+                major_langs.add(name)
+        if repo["nameWithOwner"].lower() != profile_repo:
+            topics = [
+                n["topic"]["name"]
+                for n in (repo.get("repositoryTopics") or {}).get("nodes", [])
+                if n.get("topic")
+            ]
+            text = f"{repo['nameWithOwner']} {repo.get('description') or ''} {' '.join(topics)}".lower()
+            repo_records.append((text, major_langs))
 
     contrib = target["contributionsCollection"]
     today_contrib = target["todayContributions"]
@@ -422,6 +473,7 @@ def fetch_via_rest(username: str) -> dict:
     last_push: str | None = None
     repos_pushed_today = 0
 
+    profile_repo = f"{username}/{username}".lower()
     for repo in repos:
         if repo.get("archived"):
             continue
@@ -431,11 +483,18 @@ def fetch_via_rest(username: str) -> dict:
         if parse_iso_local_date(pushed_at, tz) == today_str:
             repos_pushed_today += 1
         langs = http_json(repo["languages_url"])
+        repo_total_bytes = sum(langs.values()) or 1
+        major_langs = set()
         for name, size in langs.items():
             lang_totals[name] = lang_totals.get(name, 0) + size
             lang_repo_counts[name] = lang_repo_counts.get(name, 0) + 1
-        text = f"{repo.get('full_name', repo['name'])} {repo.get('description') or ''}".lower()
-        repo_records.append((text, set(langs.keys())))
+            if size / repo_total_bytes >= 0.05:
+                major_langs.add(name)
+        full_name = repo.get("full_name", repo["name"])
+        if full_name.lower() != profile_repo:
+            topics = " ".join(repo.get("topics") or [])
+            text = f"{full_name} {repo.get('description') or ''} {topics}".lower()
+            repo_records.append((text, major_langs))
 
     events = http_json(f"https://api.github.com/users/{username}/events/public?per_page=100")
     day_counts: dict[str, int] = {}

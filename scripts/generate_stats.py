@@ -87,7 +87,7 @@ AGENDA_RULES = [
         "Analytics · SQL · Trends",
         ("sql", "db", "etl"),
         ("data", "analysis", "trend", "labeling", "stats", "metric", "analytics", "crawl", "scrape", "collector", "수집", "데이터", "분석", "추이", "라벨링"),
-        {"PLpgSQL", "Python"},
+        {"PLpgSQL"},
     ),
     (
         "Unity 3D",
